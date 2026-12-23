@@ -1,0 +1,74 @@
+name: Build CX-GAME APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # perlu untuk bikin Release (link download publik)
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Jaga-jaga kalau yang di-upload ZIP-nya, atau project ada di dalam subfolder
+      - name: Cari folder project
+        run: |
+          if [ ! -f settings.gradle ]; then
+            for z in *.zip; do
+              if [ -f "$z" ]; then unzip -qo "$z" -d _src; fi
+            done
+          fi
+          if [ -f settings.gradle ]; then
+            DIR=.
+          else
+            F=$(find . -name settings.gradle -not -path './.git/*' | head -n 1)
+            if [ -z "$F" ]; then
+              echo "::error::settings.gradle tidak ada. Project belum ter-upload lengkap."
+              find . -not -path './.git/*'
+              exit 1
+            fi
+            DIR=$(dirname "$F")
+          fi
+          if [ ! -f "$DIR/app/build.gradle" ] || [ ! -f "$DIR/app/src/main/AndroidManifest.xml" ]; then
+            echo "::error::Struktur folder app/ rusak atau tidak lengkap di $DIR"
+            find "$DIR" -not -path '*/.git/*'
+            exit 1
+          fi
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Android SDK sudah terpasang di runner ubuntu-latest, tidak perlu setup lagi
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build APK
+        run: gradle -p "$PROJECT_DIR" assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" CX-GAME.apk
+
+      - name: Upload APK (Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: CX-GAME-apk
+          path: CX-GAME.apk
+
+      - name: Publish ke Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: CX-GAME build ${{ github.run_number }}
+          files: CX-GAME.apk
